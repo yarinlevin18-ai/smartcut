@@ -90,8 +90,8 @@ cp .env.local.example .env.local
 # 2. Manually create Storage bucket named "gallery" (public read, auth write/delete)
 # 3. supabase/seed.sql  → populates demo data (Hebrew text, test services)
 
-# Create admin user in Supabase dashboard:
-# Auth → Add User → email: admin@carmelis.local, password: [set your own]
+# Create admin user (also adds it to public.admins):
+# ADMIN_EMAIL=you@example.com ADMIN_PASSWORD='12+ chars' node scripts/create-admin.mjs
 ```
 
 ### 3. Development Commands
@@ -153,8 +153,9 @@ preferred_date DATE, preferred_time TEXT, notes TEXT, created_at TIMESTAMPTZ
 
 ### RLS Policies
 
-- `services`, `gallery`, `site_content` → Public SELECT, authenticated INSERT/UPDATE/DELETE
-- `bookings` → Anonymous INSERT (form submissions), authenticated SELECT only (admin view)
+- Admin = a user listed in `public.admins` (checked by `public.is_admin()`, migration 010). Being signed in is NOT enough.
+- `services`, `gallery`, `site_content` → Public SELECT, admin INSERT/UPDATE/DELETE
+- `bookings` → no anon access; created only by the `createBooking` server action (service role); admin SELECT/UPDATE/DELETE
 
 ---
 

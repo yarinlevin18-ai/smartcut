@@ -1,7 +1,9 @@
 "use server";
 
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
+import { headers } from "next/headers";
 import { formatInTimeZone } from "date-fns-tz";
+import { rateLimit } from "./rate-limit";
 import { createClient, createAnonClient, createServerAdmin } from "./supabase";
 import { requireAdmin } from "./auth";
 import {
@@ -565,11 +567,39 @@ export async function getAvailableSlots(
   return { success: true, data: slots };
 }
 
+// Public booking form abuse limits. In-memory (lib/rate-limit.ts), so they are
+// per server instance and reset on cold start — enough to stop a single
+// client from flooding bookings / SMS, not a distributed attack (that would
+// need a shared store such as Upstash Redis).
+const BOOKING_IP_LIMIT = 5;
+const BOOKING_IP_WINDOW_MS = 10 * 60_000;
+const BOOKING_PHONE_LIMIT = 3;
+const BOOKING_PHONE_WINDOW_MS = 60 * 60_000;
+const MAX_NAME_LENGTH = 80;
+const MAX_EMAIL_LENGTH = 254;
+const MAX_NOTES_LENGTH = 500;
+
+async function requestIp(): Promise<string> {
+  const h = await headers();
+  const fwd = h.get("x-forwarded-for");
+  if (fwd) return fwd.split(",")[0]!.trim();
+  return h.get("x-real-ip") ?? "unknown";
+}
+
 export async function createBooking(
   input: BookingInput
 ): Promise<ServerActionResult<Booking>> {
   if (!input.full_name || !input.full_name.trim()) {
     return { success: false, error: "Missing full name" };
+  }
+  if (input.full_name.trim().length > MAX_NAME_LENGTH) {
+    return { success: false, error: "Name too long" };
+  }
+  if (input.email && input.email.trim().length > MAX_EMAIL_LENGTH) {
+    return { success: false, error: "Email too long" };
+  }
+  if (input.notes && input.notes.length > MAX_NOTES_LENGTH) {
+    return { success: false, error: "Notes too long" };
   }
   if (!input.phone) {
     return { success: false, error: "Missing phone" };
@@ -581,9 +611,33 @@ export async function createBooking(
   if (Number.isNaN(slotStartDate.getTime())) {
     return { success: false, error: "Invalid slot_start" };
   }
+  // Israeli mobile only (05X) — validated before anything is stored or any
+  // SMS is enqueued.
   const phone = normalizeIsraeliPhone(input.phone);
   if (!phone) {
     return { success: false, error: "Invalid phone" };
+  }
+  if (slotStartDate.getTime() <= Date.now()) {
+    return { success: false, error: "SLOT_IN_PAST" };
+  }
+
+  const ipLimit = rateLimit({
+    scope: "create_booking_ip",
+    key: await requestIp(),
+    limit: BOOKING_IP_LIMIT,
+    windowMs: BOOKING_IP_WINDOW_MS,
+  });
+  if (!ipLimit.allowed) {
+    return { success: false, error: "RATE_LIMITED" };
+  }
+  const phoneLimit = rateLimit({
+    scope: "create_booking_phone",
+    key: phone,
+    limit: BOOKING_PHONE_LIMIT,
+    windowMs: BOOKING_PHONE_WINDOW_MS,
+  });
+  if (!phoneLimit.allowed) {
+    return { success: false, error: "RATE_LIMITED" };
   }
 
   // This server action runs on the server (not in the browser). The user-facing
@@ -628,6 +682,24 @@ export async function createBooking(
     JERUSALEM_TZ,
     "HH:mm"
   );
+
+  // The client picks slot_start, so check it against the same rules the
+  // picker uses (opening hours, breaks, blocked dates, existing bookings,
+  // 15-minute grid) instead of trusting any timestamp sent to us.
+  const { data: slotRows, error: slotsError } = await supabase.rpc(
+    "get_available_slots",
+    { p_service_id: input.service_id, p_date: preferred_date }
+  );
+  if (slotsError) {
+    return { success: false, error: slotsError.message };
+  }
+  const requestedMs = slotStartDate.getTime();
+  const slotIsOffered = ((slotRows ?? []) as Array<{ slot_start: string } | string>)
+    .map((r) => (typeof r === "string" ? r : r.slot_start))
+    .some((iso) => new Date(iso).getTime() === requestedMs);
+  if (!slotIsOffered) {
+    return { success: false, error: "SLOT_TAKEN" };
+  }
 
   const { data, error } = await supabase
     .from("bookings")

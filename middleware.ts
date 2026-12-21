@@ -115,6 +115,16 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(redirectUrl);
   }
 
+  // Signed in is not enough — the user must be in public.admins
+  // (see supabase/migrations/010_admins.sql).
+  const { data: isAdmin, error: adminError } = await supabase.rpc("is_admin");
+  if (adminError || isAdmin !== true) {
+    const redirectUrl = request.nextUrl.clone();
+    redirectUrl.pathname = "/admin/login";
+    redirectUrl.searchParams.set("error", "not_admin");
+    return NextResponse.redirect(redirectUrl);
+  }
+
   return response;
 }
 

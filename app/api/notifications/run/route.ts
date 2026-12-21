@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { runNotificationsWorker } from "@/lib/sms/worker";
+import { safeEqual } from "@/lib/safe-compare";
 
 // Drains the notifications queue. Hit from cron (Vercel Cron / Supabase
 // Scheduled Functions / external cron) or manually for ad-hoc runs.
@@ -30,11 +31,11 @@ async function handle(req: Request): Promise<NextResponse> {
     );
   }
 
-  const auth = req.headers.get("authorization");
-  const ok =
-    (cronSecret && auth === `Bearer ${cronSecret}`) ||
-    (workerSecret && auth === `Bearer ${workerSecret}`);
-  if (!ok) return unauthorized();
+  const auth = req.headers.get("authorization") ?? "";
+  // Evaluate both compares so timing doesn't reveal which secret is set.
+  const cronOk = !!cronSecret && safeEqual(auth, `Bearer ${cronSecret}`);
+  const workerOk = !!workerSecret && safeEqual(auth, `Bearer ${workerSecret}`);
+  if (!cronOk && !workerOk) return unauthorized();
 
   try {
     const result = await runNotificationsWorker();
