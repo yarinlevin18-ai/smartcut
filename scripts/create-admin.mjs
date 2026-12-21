@@ -1,6 +1,16 @@
+// Creates (or updates the password of) an admin user and adds it to
+// public.admins (migration 010).
+//
+// Usage:
+//   ADMIN_EMAIL=you@example.com ADMIN_PASSWORD='a long password' node scripts/create-admin.mjs
+//
+// Reads NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY from .env.local.
+// The password is never printed.
 import { createClient } from "@supabase/supabase-js";
 import fs from "node:fs";
 import path from "node:path";
+
+const MIN_PASSWORD_LENGTH = 12;
 
 const envPath = path.resolve(process.cwd(), ".env.local");
 const envText = fs.readFileSync(envPath, "utf8");
@@ -21,37 +31,68 @@ if (!url || !serviceKey) {
   process.exit(1);
 }
 
+const email = (process.env.ADMIN_EMAIL ?? "").trim();
+const password = process.env.ADMIN_PASSWORD ?? "";
+if (!email || !email.includes("@")) {
+  console.error("Set ADMIN_EMAIL to the admin's email address.");
+  process.exit(1);
+}
+if (password.length < MIN_PASSWORD_LENGTH) {
+  console.error(`Set ADMIN_PASSWORD (at least ${MIN_PASSWORD_LENGTH} characters).`);
+  process.exit(1);
+}
+
 const admin = createClient(url, serviceKey, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
 
-const email = "admin@local.test";
-const passwords = ["1234", "admin1234"];
-
-for (const password of passwords) {
-  const { data, error } = await admin.auth.admin.createUser({
-    email,
-    password,
-    email_confirm: true,
-  });
-  if (!error) {
-    console.log(JSON.stringify({ created: true, email, password, userId: data.user.id }, null, 2));
-    process.exit(0);
+async function findUserByEmail(target) {
+  const wanted = target.toLowerCase();
+  for (let page = 1; page <= 50; page++) {
+    const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 200 });
+    if (error) throw error;
+    const hit = data.users.find((u) => (u.email ?? "").toLowerCase() === wanted);
+    if (hit) return hit;
+    if (data.users.length < 200) return null;
   }
-  if (error.message.includes("already been registered") || error.message.includes("already exists")) {
-    const list = await admin.auth.admin.listUsers();
-    const existing = list.data?.users.find((u) => u.email === email);
-    if (existing) {
-      const { error: updErr } = await admin.auth.admin.updateUserById(existing.id, { password });
-      if (!updErr) {
-        console.log(JSON.stringify({ updated: true, email, password, userId: existing.id }, null, 2));
-        process.exit(0);
-      }
-      console.log("update failed with", password, ":", updErr.message);
-      continue;
-    }
-  }
-  console.log("create failed with", password, ":", error.message);
+  return null;
 }
-console.error("All password attempts failed.");
-process.exit(1);
+
+let userId;
+let action;
+const { data: created, error: createErr } = await admin.auth.admin.createUser({
+  email,
+  password,
+  email_confirm: true,
+});
+
+if (!createErr) {
+  userId = created.user.id;
+  action = "created";
+} else if (/already (been )?registered|already exists/i.test(createErr.message)) {
+  const existing = await findUserByEmail(email);
+  if (!existing) {
+    console.error("User reportedly exists but could not be found:", createErr.message);
+    process.exit(1);
+  }
+  const { error: updErr } = await admin.auth.admin.updateUserById(existing.id, { password });
+  if (updErr) {
+    console.error("Password update failed:", updErr.message);
+    process.exit(1);
+  }
+  userId = existing.id;
+  action = "updated";
+} else {
+  console.error("Create failed:", createErr.message);
+  process.exit(1);
+}
+
+const { error: adminErr } = await admin
+  .from("admins")
+  .upsert({ user_id: userId }, { onConflict: "user_id" });
+if (adminErr) {
+  console.error("Could not add user to public.admins (did you run migration 010?):", adminErr.message);
+  process.exit(1);
+}
+
+console.log(JSON.stringify({ [action]: true, email, userId, admin: true }, null, 2));
