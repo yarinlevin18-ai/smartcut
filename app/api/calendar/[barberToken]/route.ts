@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createServerAdmin } from "@/lib/supabase";
 import { buildICS, type ICSEvent } from "@/lib/ics";
+import { safeEqual } from "@/lib/safe-compare";
 
 // Public iCalendar feed for the barber's confirmed (and recently cancelled) bookings.
 // Token-gated via env `BARBER_CALENDAR_TOKEN`. Subscribe URL:
@@ -38,7 +39,7 @@ export async function GET(
     // Don't 500 — that leaks "the env is misconfigured" to scrapers.
     return new NextResponse("Not found", { status: 404 });
   }
-  if (barberToken !== expected) {
+  if (!safeEqual(barberToken, expected)) {
     return new NextResponse("Not found", { status: 404 });
   }
 
