@@ -21,14 +21,15 @@ const bookingSchema = z.object({
   full_name: z
     .string({ required_error: "שדה חובה" })
     .trim()
-    .min(2, "שם חייב לכלול לפחות 2 תווים"),
+    .min(2, "שם חייב לכלול לפחות 2 תווים")
+    .max(80, "השם ארוך מדי"),
   phone: z
     .string({ required_error: "שדה חובה" })
     .trim()
     .min(9, "מספר הטלפון לא תקין"),
   service_id: z.string().uuid("בחירת שירות חובה"),
   slot_start: z.string().min(1, "בחירת זמן חובה"),
-  notes: z.string().optional(),
+  notes: z.string().max(500, "ההערות ארוכות מדי").optional(),
 });
 
 type BookingFormInputs = z.infer<typeof bookingSchema>;
@@ -100,6 +101,8 @@ export function BookingForm({
           setPickerNonce((n) => n + 1);
         } else if (err === "Invalid phone") {
           setSubmitError("מספר טלפון לא תקין");
+        } else if (err === "RATE_LIMITED") {
+          setSubmitError("נשלחו יותר מדי בקשות. נסו שוב מאוחר יותר.");
         } else {
           setSubmitError(err || "משהו השתבש. נסו שוב.");
         }
