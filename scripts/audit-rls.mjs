@@ -59,12 +59,12 @@ await test(
 await test("anon INSERT availability_config", () => anon.from("availability_config").insert({ weekday: 0, open_time: "09:00", close_time: "10:00", is_closed: false }), ["blocked"]);
 await test("anon INSERT blocked_dates",       () => anon.from("blocked_dates").insert({ date: "2099-01-01" }), ["blocked"]);
 
-// 4. Writes that SHOULD succeed (public booking form path)
-//    Do NOT .select() after insert — anon lacks SELECT on bookings so the returning step would 42501.
+// 4. Direct anon booking inserts are blocked since migration 010 — the public
+//    form goes through the createBooking server action (service role).
 const slotStart = new Date("2099-01-01T08:00:00Z").toISOString();
 const slotEnd   = new Date(new Date(slotStart).getTime() + svc.duration_minutes * 60000).toISOString();
 await test(
-  "anon INSERT bookings (form submit path)",
+  "anon INSERT bookings (must be blocked)",
   () => anon.from("bookings").insert({
     full_name: "rls_audit",
     phone: "+972500000000",
@@ -73,7 +73,7 @@ await test(
     slot_end: slotEnd,
     status: "confirmed",
   }),
-  ["ok","empty"] // no error, no returning → "empty"
+  ["blocked"]
 );
 
 // 5. RPC should work for anon
