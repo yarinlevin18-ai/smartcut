@@ -1,5 +1,7 @@
 # קרמליס סטודיו — Carmelis Studio
 
+> Built by **Yarin Levin** · [yarinlevin.site](https://yarinlevin.site)
+
 Next.js 14 website + admin dashboard for a premium men's shaving & grooming studio in Israel. Replaces Wix Bookings with a self-hosted slot-based booking system, an approval workflow, customer self-service cancel/reschedule, an iCal feed, and SMS notifications. Hebrew-first, RTL, dark theme.
 
 **Stack:** Next.js 14 (App Router) · TypeScript (strict) · Tailwind · Supabase (Postgres + Auth + Storage) · Framer Motion · React Hook Form + Zod · date-fns-tz · react-day-picker v9
